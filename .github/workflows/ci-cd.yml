@@ -1,0 +1,35 @@
+name: LightWatch CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run automated tests
+        run: node --test tests/logic.test.js
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check site/logic.js
+          node --check site/app.js
+
+      - name: Check application files
+        run: |
+          test -f site/index.html
+          test -f site/styles.css
+          test -f site/health.json
+          test -f site/version.json
