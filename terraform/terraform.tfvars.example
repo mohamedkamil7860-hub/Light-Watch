@@ -1,0 +1,6 @@
+location            = "centralindia"
+resource_group_name = "rg-lightwatch-dev"
+vm_size             = "Standard_B2ls_v2"
+admin_username      = "lightwatchadmin"
+allowed_ssh_ip      = "YOUR_APPROVED_PUBLIC_IP/32"
+ssh_public_key      = "YOUR_SSH_PUBLIC_KEY"

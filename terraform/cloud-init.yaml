@@ -1,0 +1,175 @@
+#cloud-config
+
+write_files:
+  - path: /usr/local/sbin/lightwatch-bootstrap.sh
+    owner: root:root
+    permissions: '0750'
+    content: |
+      #!/usr/bin/env bash
+      set -Eeuo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+
+      # Install prerequisites
+      apt-get update
+      apt-get install -y ca-certificates curl gnupg lsb-release \
+        apt-transport-https software-properties-common unzip
+
+      add-apt-repository -y universe
+
+      # Configure Microsoft Azure CLI repository
+      install -d -m 0755 /etc/apt/keyrings
+
+      curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+        | gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg
+
+      chmod 644 /etc/apt/keyrings/microsoft.gpg
+
+      ARCH=$(dpkg --print-architecture)
+      CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
+
+      echo "deb [arch=${ARCH} signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ ${CODENAME} main" \
+        > /etc/apt/sources.list.d/azure-cli.list
+
+      # Configure official Grafana OSS repository
+      curl -fsSL https://apt.grafana.com/gpg-full.key \
+        -o /etc/apt/keyrings/grafana.asc
+
+      chmod 644 /etc/apt/keyrings/grafana.asc
+
+      echo "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main" \
+        > /etc/apt/sources.list.d/grafana.list
+
+      # Install required packages
+      apt-get update
+
+      apt-get install -y \
+        nginx \
+        azure-cli \
+        grafana \
+        prometheus \
+        prometheus-node-exporter \
+        prometheus-blackbox-exporter
+
+      # Prepare LightWatch release directory
+      install -d -m 0755 /var/www/lightwatch/releases/bootstrap
+
+      cat > /var/www/lightwatch/releases/bootstrap/index.html <<'HTML'
+      <!DOCTYPE html>
+      <html>
+      <head><title>LightWatch</title></head>
+      <body><h1>LightWatch deployment is ready</h1></body>
+      </html>
+      HTML
+
+      echo '{"status":"ok","service":"lightwatch"}' \
+        > /var/www/lightwatch/releases/bootstrap/health.json
+
+      ln -sfn /var/www/lightwatch/releases/bootstrap \
+        /var/www/lightwatch/current
+
+      # Configure Nginx to listen only on loopback
+      cat > /etc/nginx/sites-available/lightwatch <<'NGINX'
+      server {
+          listen 127.0.0.1:80 default_server;
+          server_name _;
+          root /var/www/lightwatch/current;
+          index index.html;
+
+          location / {
+              try_files $uri $uri/ =404;
+          }
+      }
+      NGINX
+
+      rm -f /etc/nginx/sites-enabled/default
+
+      ln -sfn /etc/nginx/sites-available/lightwatch \
+        /etc/nginx/sites-enabled/lightwatch
+
+      # Configure Prometheus to listen only on loopback
+      cat > /etc/default/prometheus <<'ARGS'
+      ARGS="--web.listen-address=127.0.0.1:9090"
+      ARGS
+
+      cat > /etc/prometheus/prometheus.yml <<'PROM'
+      global:
+        scrape_interval: 15s
+
+      scrape_configs:
+        - job_name: prometheus
+          static_configs:
+            - targets: ['127.0.0.1:9090']
+
+        - job_name: node
+          static_configs:
+            - targets: ['127.0.0.1:9100']
+
+        - job_name: lightwatch-blackbox
+          metrics_path: /probe
+          params:
+            module: [http_2xx]
+          static_configs:
+            - targets: ['http://127.0.0.1/health.json']
+          relabel_configs:
+            - source_labels: [__address__]
+              target_label: __param_target
+            - source_labels: [__param_target]
+              target_label: instance
+            - target_label: __address__
+              replacement: 127.0.0.1:9115
+      PROM
+
+      # Configure Node Exporter
+      cat > /etc/default/prometheus-node-exporter <<'ARGS'
+      ARGS="--web.listen-address=127.0.0.1:9100"
+      ARGS
+
+      # Configure Blackbox Exporter
+      cat > /etc/prometheus/blackbox.yml <<'BLACKBOX'
+      modules:
+        http_2xx:
+          prober: http
+          timeout: 5s
+          http:
+            method: GET
+      BLACKBOX
+
+      cat > /etc/default/prometheus-blackbox-exporter <<'ARGS'
+      ARGS="--config.file=/etc/prometheus/blackbox.yml --web.listen-address=127.0.0.1:9115"
+      ARGS
+
+      # Configure Grafana to listen only on loopback
+      sed -i -E \
+        's/^[;[:space:]]*http_addr[[:space:]]*=.*/http_addr = 127.0.0.1/' \
+        /etc/grafana/grafana.ini
+
+      # Automatically configure Prometheus as Grafana datasource
+      install -d -m 0755 /etc/grafana/provisioning/datasources
+
+      cat > /etc/grafana/provisioning/datasources/lightwatch.yml <<'DATASOURCE'
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          type: prometheus
+          access: proxy
+          url: http://127.0.0.1:9090
+          isDefault: true
+          editable: false
+      DATASOURCE
+
+      # Validate configurations
+      nginx -t
+      promtool check config /etc/prometheus/prometheus.yml
+
+      # Enable and start services
+      systemctl daemon-reload
+
+      for service in nginx prometheus prometheus-node-exporter \
+        prometheus-blackbox-exporter grafana-server; do
+          systemctl enable "$service"
+          systemctl restart "$service"
+          systemctl is-active --quiet "$service"
+      done
+
+runcmd:
+  - [bash, /usr/local/sbin/lightwatch-bootstrap.sh]
