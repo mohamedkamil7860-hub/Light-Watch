@@ -1,0 +1,254 @@
+name: LightWatch Azure Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "LightWatch application version"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lightwatch-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Test, Package and Deploy
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      STORAGE_ACCOUNT: stlightwatchmk08526466
+      CONTAINER_NAME: lightwatch-releases
+      RESOURCE_GROUP: RG-Birlasoft19
+      VM_NAME: vm-lightwatch
+      VM_MI_CLIENT_ID: ddedfac3-dc29-4f3a-a652-a8c9c7027368
+      EXPECTED_VERSION: ${{ inputs.release_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Run application tests
+        run: node --test tests/logic.test.js
+
+      - name: Validate JavaScript
+        run: |
+          node --check site/logic.js
+          node --check site/app.js
+
+      - name: Verify application files
+        run: |
+          test -s site/index.html
+          test -s site/styles.css
+          test -s site/logic.js
+          test -s site/app.js
+          test -s site/version.json
+          test -s site/health.json
+          test -s scripts/deploy.sh
+          node -e "JSON.parse(require('fs').readFileSync('site/version.json'))"
+          node -e "JSON.parse(require('fs').readFileSync('site/health.json'))"
+
+      - name: Stamp commit information
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path("site/version.json")
+          data = json.loads(path.read_text())
+
+          data["version"] = os.environ["EXPECTED_VERSION"]
+          data["commit"] = os.environ["GITHUB_SHA"]
+
+          path.write_text(json.dumps(data, indent=2) + "\n")
+          PY
+
+      - name: Run HTTP smoke test
+        shell: bash
+        run: |
+          python3 -m http.server 8000 \
+            --bind 127.0.0.1 \
+            --directory site \
+            >/tmp/lightwatch-http.log 2>&1 &
+
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for attempt in $(seq 1 20); do
+            if curl -fsS \
+              http://127.0.0.1:8000/health.json \
+              -o /tmp/lightwatch-health.json; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+
+          test "$READY" -eq 1
+          curl -fsS -o /dev/null http://127.0.0.1:8000/
+          curl -fsS -o /dev/null http://127.0.0.1:8000/styles.css
+          curl -fsS -o /dev/null http://127.0.0.1:8000/app.js
+
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open("/tmp/lightwatch-health.json") as f:
+              health = json.load(f)
+
+          assert health["status"] == "ok"
+          assert health["service"] == "lightwatch"
+
+          print("LightWatch smoke test passed.")
+          PY
+
+      - name: Package application
+        id: package
+        shell: bash
+        run: |
+          mkdir -p dist
+          ZIP_PATH="dist/lightwatch-${GITHUB_SHA:0:7}.zip"
+
+          python3 - "$ZIP_PATH" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          source = Path("site")
+          output = Path(sys.argv[1])
+
+          with zipfile.ZipFile(
+              output, "w", compression=zipfile.ZIP_DEFLATED
+          ) as archive:
+              for file in source.rglob("*"):
+                  if file.is_file():
+                      archive.write(file, file.relative_to(source))
+
+          print(f"Created {output}")
+          PY
+
+          sha256sum "$ZIP_PATH" > "$ZIP_PATH.sha256"
+
+          echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Azure login using GitHub OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Upload release files to Azure Blob
+        id: upload
+        shell: bash
+        run: |
+          ZIP_PATH="${{ steps.package.outputs.zip_path }}"
+          SHA_PATH="${ZIP_PATH}.sha256"
+
+          ZIP_BLOB="releases/${GITHUB_SHA:0:12}/$(basename "$ZIP_PATH")"
+          SHA_BLOB="${ZIP_BLOB}.sha256"
+
+          az storage blob upload \
+            --account-name "$STORAGE_ACCOUNT" \
+            --container-name "$CONTAINER_NAME" \
+            --name "$ZIP_BLOB" \
+            --file "$ZIP_PATH" \
+            --auth-mode login \
+            --overwrite true \
+            --only-show-errors \
+            --output none
+
+          az storage blob upload \
+            --account-name "$STORAGE_ACCOUNT" \
+            --container-name "$CONTAINER_NAME" \
+            --name "$SHA_BLOB" \
+            --file "$SHA_PATH" \
+            --auth-mode login \
+            --overwrite true \
+            --only-show-errors \
+            --output none
+
+          az storage blob upload \
+            --account-name "$STORAGE_ACCOUNT" \
+            --container-name "$CONTAINER_NAME" \
+            --name "deployment/lightwatch-deploy.sh" \
+            --file scripts/deploy.sh \
+            --auth-mode login \
+            --overwrite true \
+            --only-show-errors \
+            --output none
+
+          echo "zip_blob=$ZIP_BLOB" >> "$GITHUB_OUTPUT"
+          echo "sha_blob=$SHA_BLOB" >> "$GITHUB_OUTPUT"
+
+          echo "Azure release upload completed."
+
+      - name: Trigger deployment on Azure VM
+        shell: bash
+        env:
+          ZIP_BLOB: ${{ steps.upload.outputs.zip_blob }}
+          SHA_BLOB: ${{ steps.upload.outputs.sha_blob }}
+        run: |
+          REMOTE_SCRIPT=$(cat <<REMOTE
+          set -Eeuo pipefail
+
+          echo "Authenticating VM Managed Identity..."
+
+          az login --identity \
+            --client-id "${VM_MI_CLIENT_ID}" \
+            --allow-no-subscriptions \
+            --output none
+
+          echo "Downloading deployment script..."
+
+          az storage blob download \
+            --account-name "${STORAGE_ACCOUNT}" \
+            --container-name "${CONTAINER_NAME}" \
+            --name "deployment/lightwatch-deploy.sh" \
+            --file /tmp/lightwatch-deploy.sh \
+            --auth-mode login \
+            --overwrite true \
+            --only-show-errors \
+            --output none
+
+          chmod 750 /tmp/lightwatch-deploy.sh
+
+          STORAGE_ACCOUNT="${STORAGE_ACCOUNT}" \
+          CONTAINER_NAME="${CONTAINER_NAME}" \
+          ZIP_BLOB_NAME="${ZIP_BLOB}" \
+          SHA_BLOB_NAME="${SHA_BLOB}" \
+          EXPECTED_COMMIT="${GITHUB_SHA}" \
+          EXPECTED_VERSION="${EXPECTED_VERSION}" \
+          MANAGED_IDENTITY_CLIENT_ID="${VM_MI_CLIENT_ID}" \
+          BUILD_ID="github-${GITHUB_RUN_ID}" \
+          bash /tmp/lightwatch-deploy.sh
+          REMOTE
+          )
+
+          az vm run-command invoke \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$VM_NAME" \
+            --command-id RunShellScript \
+            --scripts "$REMOTE_SCRIPT" \
+            --output json
+
+          echo "Azure VM deployment command completed."
+
+      - name: Azure logout
+        if: always()
+        run: az logout || true
