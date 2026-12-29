@@ -1,0 +1,44 @@
+name: LightWatch Azure OIDC Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/azure-oidc-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-azure-identity:
+    name: Validate GitHub to Azure authentication
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Login to Azure using GitHub OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Verify Azure token acquisition
+        shell: bash
+        run: |
+          az account get-access-token \
+            --resource https://management.azure.com/ \
+            --query expiresOn \
+            --output tsv
+
+          echo "GitHub OIDC authentication succeeded."
+          echo "No Azure resources were modified."
+
+      - name: Logout from Azure
+        if: always()
+        run: az logout || true
