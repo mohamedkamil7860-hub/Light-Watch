@@ -15,5 +15,6 @@ output "vm_private_ip" {
 }
 
 output "vm_managed_identity_principal_id" {
-  value = azurerm_linux_virtual_machine.lightwatch.identity[0].principal_id
+  description = "LightWatch VM runtime managed identity principal ID"
+  value       = data.azurerm_user_assigned_identity.lightwatch_runtime.principal_id
 }
