@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   test-and-package:
+    name: Test and Package LightWatch
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -22,23 +24,53 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run automated tests
+      - name: Run unit tests
         run: node --test tests/logic.test.js
 
       - name: Check JavaScript syntax
+        shell: bash
         run: |
+          set -euo pipefail
           node --check site/logic.js
           node --check site/app.js
 
-      - name: Check application files
+      - name: Validate application files and JSON
         run: |
-          test -f site/index.html
-          test -f site/styles.css
-          test -f site/health.json
-          test -f site/version.json
+          set -euo pipefail
 
-      - name: Stamp commit information
+          for file in \
+            site/index.html \
+            site/styles.css \
+            site/logic.js \
+            site/app.js \
+            site/health.json \
+            site/version.json
+          do
+            test -s "$file"
+            echo "Verified: $file"
+          done
+
+          python3 - <<'PY'
+          import json
+
+          with open("site/health.json") as f:
+              health = json.load(f)
+
+          with open("site/version.json") as f:
+              version = json.load(f)
+
+          assert health.get("status") == "ok"
+          assert health.get("service") == "lightwatch"
+          assert isinstance(version.get("version"), str)
+          assert version["version"]
+          print("JSON metadata validation passed.")
+          PY
+
+      - name: Stamp release commit
+        shell: bash
         run: |
+          set -euo pipefail
+
           python3 - <<'PY'
           import json
           import os
@@ -47,16 +79,19 @@ jobs:
           path = Path("site/version.json")
           data = json.loads(path.read_text())
 
-          if "version" not in data:
-              raise SystemExit("version.json is missing version")
-
           data["commit"] = os.environ["GITHUB_SHA"]
+
           path.write_text(json.dumps(data, indent=2) + "\n")
           PY
 
-      - name: Run local HTTP smoke test
+      - name: Run complete HTTP smoke test
+        shell: bash
         run: |
-          python3 -m http.server 8000 \
+          set -euo pipefail
+
+          PORT=8765
+
+          python3 -m http.server "$PORT" \
             --bind 127.0.0.1 \
             --directory site \
             >/tmp/lightwatch-http.log 2>&1 &
@@ -68,7 +103,7 @@ jobs:
 
           for attempt in $(seq 1 20); do
             if curl -fsS \
-              http://127.0.0.1:8000/health.json \
+              "http://127.0.0.1:$PORT/health.json" \
               -o /tmp/lightwatch-health.json; then
               READY=1
               break
@@ -78,55 +113,87 @@ jobs:
 
           test "$READY" -eq 1
 
-          curl -fsS -o /dev/null http://127.0.0.1:8000/
-          curl -fsS -o /dev/null http://127.0.0.1:8000/logic.js
+          for path in \
+            / \
+            /index.html \
+            /styles.css \
+            /logic.js \
+            /app.js \
+            /health.json \
+            /version.json
+          do
+            curl -fsS \
+              "http://127.0.0.1:$PORT$path" \
+              -o /dev/null
+
+            echo "HTTP check passed: $path"
+          done
 
           python3 - <<'PY'
           import json
           import os
 
-          with open("/tmp/lightwatch-health.json") as file:
-              health = json.load(file)
+          with open("/tmp/lightwatch-health.json") as f:
+              health = json.load(f)
 
-          with open("site/version.json") as file:
-              version = json.load(file)
+          with open("site/version.json") as f:
+              version = json.load(f)
 
           assert health["status"] == "ok"
+          assert health["service"] == "lightwatch"
           assert version["commit"] == os.environ["GITHUB_SHA"]
 
-          print("LightWatch HTTP smoke test PASSED")
+          print("HTTP metadata validation passed.")
           PY
 
-      - name: Package application
+      - name: Package website contents
+        shell: bash
         run: |
+          set -euo pipefail
+
           mkdir -p dist
 
-          ZIP_PATH="dist/lightwatch-${GITHUB_SHA:0:7}.zip"
+          SHORT_SHA="$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
+          ZIP_PATH="dist/lightwatch-${GITHUB_RUN_NUMBER}-${SHORT_SHA}.zip"
 
           python3 - "$ZIP_PATH" <<'PY'
           import sys
           import zipfile
+          import json
+
           from pathlib import Path
 
           source = Path("site")
           output = Path(sys.argv[1])
 
           with zipfile.ZipFile(
-              output, "w", compression=zipfile.ZIP_DEFLATED
+              output, "w",
+              compression=zipfile.ZIP_DEFLATED
           ) as archive:
-              for file in source.rglob("*"):
+              for file in sorted(source.rglob("*")):
                   if file.is_file():
                       archive.write(file, file.relative_to(source))
 
-          print(f"Created {output}")
+          with zipfile.ZipFile(output) as archive:
+              assert archive.testzip() is None
+
+              version = json.loads(
+                  archive.read("version.json")
+              )
+
+              assert version["commit"] == __import__("os").environ["GITHUB_SHA"]
+
+          print(f"Release created: {output}")
           PY
 
           sha256sum "$ZIP_PATH" > "$ZIP_PATH.sha256"
 
-      - name: Upload deployment artifact
+          sha256sum -c "$ZIP_PATH.sha256"
+
+      - name: Upload ZIP and checksum artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: lightwatch-${{ github.sha }}
+          name: lightwatch-${{ github.run_number }}-${{ github.sha }}
           path: |
             dist/*.zip
             dist/*.sha256

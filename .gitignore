@@ -10,3 +10,19 @@ terraform/terraform.tfstate.backup
 *.tfstate.*
 *.tfplan
 terraform/terraform.tfvars
+
+# Local deployment artifacts
+/artifacts/
+/artifacts-retry/
+/.sha256
+
+# Local deployment artifacts
+/artifacts/
+/artifacts-retry/
+/.sha256
+
+# Terraform local plans and backups
+/terraform/tfplan
+/terraform/*.tfplan
+/terraform/*.backup
+/terraform/terraform-state-backup-*.json

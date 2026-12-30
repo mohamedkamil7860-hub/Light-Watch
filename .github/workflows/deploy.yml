@@ -1,12 +1,9 @@
 name: LightWatch Azure Deployment
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      release_version:
-        description: "LightWatch application version"
-        required: true
-        default: "1.0.0"
 
 permissions:
   contents: read
@@ -17,8 +14,10 @@ concurrency:
 
 jobs:
   deploy:
-    name: Test, Package and Deploy
+    name: Build and Deploy LightWatch
+    if: github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
 
     permissions:
       contents: read
@@ -30,7 +29,6 @@ jobs:
       RESOURCE_GROUP: RG-Birlasoft19
       VM_NAME: vm-lightwatch
       VM_MI_CLIENT_ID: ddedfac3-dc29-4f3a-a652-a8c9c7027368
-      EXPECTED_VERSION: ${{ inputs.release_version }}
 
     steps:
       - name: Checkout repository
@@ -39,48 +37,70 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: '22'
 
       - name: Run application tests
         run: node --test tests/logic.test.js
 
       - name: Validate JavaScript
         run: |
+          set -euo pipefail
           node --check site/logic.js
           node --check site/app.js
 
-      - name: Verify application files
+      - name: Validate application and deployment files
         run: |
-          test -s site/index.html
-          test -s site/styles.css
-          test -s site/logic.js
-          test -s site/app.js
-          test -s site/version.json
-          test -s site/health.json
-          test -s scripts/deploy.sh
+          set -euo pipefail
+
+          for file in \
+            site/index.html \
+            site/styles.css \
+            site/logic.js \
+            site/app.js \
+            site/health.json \
+            site/version.json \
+            scripts/deploy.sh
+          do
+            test -s "$file"
+            echo "Verified: $file"
+          done
+
           node -e "JSON.parse(require('fs').readFileSync('site/version.json'))"
           node -e "JSON.parse(require('fs').readFileSync('site/health.json'))"
 
-      - name: Stamp commit information
+      - name: Read release version and stamp commit
         run: |
           python3 - <<'PY'
           import json
           import os
+          import re
           from pathlib import Path
 
           path = Path("site/version.json")
           data = json.loads(path.read_text())
 
-          data["version"] = os.environ["EXPECTED_VERSION"]
-          data["commit"] = os.environ["GITHUB_SHA"]
+          version = data.get("version", "")
 
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              raise SystemExit("Invalid release version")
+
+          data["commit"] = os.environ["GITHUB_SHA"]
           path.write_text(json.dumps(data, indent=2) + "\n")
+
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"EXPECTED_VERSION={version}\n")
+
+          print("Release version:", version)
+          print("Commit:", os.environ["GITHUB_SHA"])
           PY
 
-      - name: Run HTTP smoke test
-        shell: bash
+      - name: Run HTTP smoke tests
         run: |
-          python3 -m http.server 8000 \
+          set -euo pipefail
+
+          PORT=18765
+
+          python3 -m http.server "$PORT" \
             --bind 127.0.0.1 \
             --directory site \
             >/tmp/lightwatch-http.log 2>&1 &
@@ -89,9 +109,10 @@ jobs:
           trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
 
           READY=0
+
           for attempt in $(seq 1 20); do
             if curl -fsS \
-              http://127.0.0.1:8000/health.json \
+              "http://127.0.0.1:$PORT/health.json" \
               -o /tmp/lightwatch-health.json; then
               READY=1
               break
@@ -100,31 +121,35 @@ jobs:
           done
 
           test "$READY" -eq 1
-          curl -fsS -o /dev/null http://127.0.0.1:8000/
-          curl -fsS -o /dev/null http://127.0.0.1:8000/styles.css
-          curl -fsS -o /dev/null http://127.0.0.1:8000/app.js
 
-          python3 - <<'PY'
-          import json
-          import os
+          for path in \
+            / \
+            /index.html \
+            /styles.css \
+            /logic.js \
+            /app.js \
+            /health.json \
+            /version.json
+          do
+            curl -fsS \
+              "http://127.0.0.1:$PORT$path" \
+              -o /dev/null
+            echo "PASS: $path"
+          done
 
-          with open("/tmp/lightwatch-health.json") as f:
-              health = json.load(f)
-
-          assert health["status"] == "ok"
-          assert health["service"] == "lightwatch"
-
-          print("LightWatch smoke test passed.")
-          PY
-
-      - name: Package application
+      - name: Package release and generate checksum
         id: package
-        shell: bash
         run: |
+          set -euo pipefail
+
           mkdir -p dist
-          ZIP_PATH="dist/lightwatch-${GITHUB_SHA:0:7}.zip"
+
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          ZIP_PATH="dist/lightwatch-${GITHUB_RUN_NUMBER}-${SHORT_SHA}.zip"
 
           python3 - "$ZIP_PATH" <<'PY'
+          import json
+          import os
           import sys
           import zipfile
           from pathlib import Path
@@ -133,30 +158,51 @@ jobs:
           output = Path(sys.argv[1])
 
           with zipfile.ZipFile(
-              output, "w", compression=zipfile.ZIP_DEFLATED
+              output, "w",
+              compression=zipfile.ZIP_DEFLATED
           ) as archive:
-              for file in source.rglob("*"):
+              for file in sorted(source.rglob("*")):
                   if file.is_file():
                       archive.write(file, file.relative_to(source))
 
-          print(f"Created {output}")
+          with zipfile.ZipFile(output) as archive:
+              assert archive.testzip() is None
+
+              version = json.loads(archive.read("version.json"))
+
+              assert version["version"] == os.environ["EXPECTED_VERSION"]
+              assert version["commit"] == os.environ["GITHUB_SHA"]
+
+          print("Release ZIP validation passed.")
           PY
 
           sha256sum "$ZIP_PATH" > "$ZIP_PATH.sha256"
+          sha256sum -c "$ZIP_PATH.sha256"
 
           echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
 
-      - name: Azure login using GitHub OIDC
+      - name: Upload GitHub release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: lightwatch-${{ github.run_number }}-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Login to Azure using OIDC
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Upload release files to Azure Blob
+      - name: Upload release to private Blob
         id: upload
-        shell: bash
         run: |
+          set -euo pipefail
+
           ZIP_PATH="${{ steps.package.outputs.zip_path }}"
           SHA_PATH="${ZIP_PATH}.sha256"
 
@@ -196,25 +242,20 @@ jobs:
           echo "zip_blob=$ZIP_BLOB" >> "$GITHUB_OUTPUT"
           echo "sha_blob=$SHA_BLOB" >> "$GITHUB_OUTPUT"
 
-          echo "Azure release upload completed."
-
-      - name: Trigger deployment on Azure VM
-        shell: bash
+      - name: Invoke Azure VM deployment
         env:
           ZIP_BLOB: ${{ steps.upload.outputs.zip_blob }}
           SHA_BLOB: ${{ steps.upload.outputs.sha_blob }}
         run: |
+          set -euo pipefail
+
           REMOTE_SCRIPT=$(cat <<REMOTE
           set -Eeuo pipefail
-
-          echo "Authenticating VM Managed Identity..."
 
           az login --identity \
             --client-id "${VM_MI_CLIENT_ID}" \
             --allow-no-subscriptions \
             --output none
-
-          echo "Downloading deployment script..."
 
           az storage blob download \
             --account-name "${STORAGE_ACCOUNT}" \
@@ -235,20 +276,70 @@ jobs:
           EXPECTED_COMMIT="${GITHUB_SHA}" \
           EXPECTED_VERSION="${EXPECTED_VERSION}" \
           MANAGED_IDENTITY_CLIENT_ID="${VM_MI_CLIENT_ID}" \
-          BUILD_ID="github-${GITHUB_RUN_ID}" \
+          BUILD_ID="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
           bash /tmp/lightwatch-deploy.sh
           REMOTE
           )
+
+          RESULT_FILE="$(mktemp)"
 
           az vm run-command invoke \
             --resource-group "$RESOURCE_GROUP" \
             --name "$VM_NAME" \
             --command-id RunShellScript \
             --scripts "$REMOTE_SCRIPT" \
-            --output json
+            --output json > "$RESULT_FILE"
 
-          echo "Azure VM deployment command completed."
+          python3 - "$RESULT_FILE" <<'PY'
+          import json
+          import sys
 
-      - name: Azure logout
+          with open(sys.argv[1]) as f:
+              response = json.load(f)
+
+          results = response.get("value", [])
+
+          if not results:
+              raise SystemExit("No VM Run Command results received.")
+
+          codes = [
+              str(item.get("code", "")).lower()
+              for item in results
+          ]
+
+          messages = "\n".join(
+              str(item.get("message", ""))
+              for item in results
+          )
+
+          for line in messages.splitlines():
+              print(line)
+
+          if any("failed" in code for code in codes):
+              raise SystemExit("VM deployment reported failure.")
+
+          if not any(code.endswith("/succeeded") for code in codes):
+              raise SystemExit("VM command did not report success.")
+
+          required = [
+              "SHA256 verification passed.",
+              "Package metadata verification passed.",
+              "Live HTTP health and version checks passed.",
+              "LightWatch deployment completed successfully."
+          ]
+
+          missing = [x for x in required if x not in messages]
+
+          if missing:
+              raise SystemExit(
+                  "Deployment verification missing: " + ", ".join(missing)
+              )
+
+          print("Remote deployment verification PASSED.")
+          PY
+
+          rm -f "$RESULT_FILE"
+
+      - name: Logout from Azure
         if: always()
         run: az logout || true
