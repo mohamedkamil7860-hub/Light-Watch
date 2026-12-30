@@ -250,7 +250,7 @@ jobs:
           set -euo pipefail
 
           REMOTE_SCRIPT=$(cat <<REMOTE
-          set -Eeuo pipefail
+          set -eu
 
           az login --identity \
             --client-id "${VM_MI_CLIENT_ID}" \
