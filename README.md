@@ -1,36 +1,63 @@
-# LightWatch V1 – local run and validation
+# LightWatch – Azure Capstone Project
 
-Static HTML/CSS/JavaScript application for a fictional streetlight maintenance desk.
-No backend, database, npm installation or Docker is required. Synthetic data only.
-Browser localStorage is per browser and origin, not shared with other users or sites.
+LightWatch is a static streetlight maintenance reporting application deployed on an Azure Ubuntu virtual machine. The project demonstrates application development, automated testing, infrastructure as code, CI/CD, monitoring, alerting and deployment recovery.
 
-## Windows CMD
-Extract the ZIP and open CMD in the extracted folder.
+Application data is synthetic and stored in browser localStorage. No application backend or database is required.
 
-```cmd
-py --version
-node --version
-node --test tests/logic.test.js
-py -m http.server 8000 --bind 127.0.0.1 --directory site
-```
+## 1. Application Features
 
-Requires Python 3 and Node.js 20+. On Linux/macOS replace py with python3.
-Open http://127.0.0.1:8000/ and keep the server running; stop with Ctrl+C.
-Do not open index.html via file://.
+### V1
+- Streetlight maintenance issue reporting.
+- Duplicate active-report validation.
+- Open and resolved report management.
+- Filtering and persistent browser storage.
+- Health and version endpoints.
 
-## V1 acceptance
-- Confirm release shows 1.0.0 / local-starter and empty counts.
-- Report SL-101, North, Not working, "Light stays off after dusk".
-- Try another active report for SL-101 with different case; it must be rejected.
-- Submit SL-102 in the same zone. Resolve SL-101 and submit a new report for SL-101.
-- Filter Open and Resolved; refresh to verify persistence. The totals cover all records.
-- Open /health.json and /version.json; both should return HTTP 200 and valid JSON.
-- Capture evidence that all seven Node unit tests passed.
+### V2
+- High, Medium and Low priority levels.
+- Priority-based resolution deadlines.
+- UTC ISO-format deadline handling.
+- Input validation.
+- Backward compatibility with V1 records.
+- Application version 2.0.0.
 
-## Structure
-- site/: web root (index.html, styles.css, logic.js, app.js, health.json, version.json).
-- tests/: Node built-in test runner tests; not part of the published web root.
-- README.md: local execution procedure.
+## 2. Technology Stack
 
-The GitHub Actions, Terraform and deployment scripts are assignment tasks, intentionally
-not supplied. Follow the separate student brief for Azure V1 and V2 deployment.
+- Frontend: HTML, CSS and JavaScript.
+- Testing: Node.js built-in test runner.
+- Hosting: Nginx on Ubuntu.
+- Cloud: Microsoft Azure.
+- Infrastructure as Code: Terraform.
+- CI/CD: GitHub Actions.
+- Monitoring: Prometheus.
+- HTTP monitoring: Prometheus Blackbox Exporter.
+- Host monitoring: Node Exporter.
+- Dashboards and alerting: Grafana.
+- Deployment: Azure VM Run Command, Azure Blob Storage and managed identity.
+
+## 3. Repository Structure
+
+```text
+Light-Watch/
+├── .github/
+│   └── workflows/
+│       ├── ci-cd.yml
+│       ├── deploy.yml
+│       └── azure-oidc-check.yml
+├── documentation/
+│   ├── grafana/
+│   │   ├── lightwatch-dashboard.json
+│   │   └── alerts/
+│   │       └── lightwatch-application-down.json
+│   └── INCIDENT-REPORT.md
+├── monitoring/
+│   └── prometheus/
+│       ├── prometheus.yml
+│       └── blackbox.yml
+├── scripts/
+│   └── deploy.sh
+├── site/
+├── tests/
+├── terraform/
+└── README.md
+
