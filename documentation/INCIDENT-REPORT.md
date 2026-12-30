@@ -155,9 +155,65 @@ The test verified that:
 -   Verify Terraform infrastructure evidence and document the final
     project architecture and workflow.
 
-## 10. Report Notes
+## 9. Report Notes
 
 This report records the outputs and outcomes confirmed during the
 LightWatch project conversation. It does not claim a verified root
 cause, exact outage duration, or exact incident timestamp because those
 details were not provided.
+
+---
+
+## 10. Controlled Production Rollback Exercise
+
+**Date:** 30 December 2026  
+**Rollback time:** 18:28:39 UTC  
+**Environment:** Azure production VM (`vm-lightwatch`)
+
+### 10.1 Rollback Details
+
+A controlled rollback was performed to verify the release management and recovery process.
+
+| Item | Value |
+|---|---|
+| Previous production version | 2.0.0 |
+| Previous production commit | b63d1c0ba8f939e39f07f37dcea9e74015de469d |
+| Restored version | 1.0.0 |
+| Restored commit | 5aa068019028c2b8118a668d3f2f6c05023911e3 |
+| Rollback result | SUCCESS |
+
+The current release symlink was switched to the previous validated release. The former production release was preserved as the new previous release.
+
+### 10.2 Post-Rollback Verification
+
+| Verification | Observed result |
+|---|---|
+| Application homepage | HTTP 200 |
+| app.js | HTTP 200 |
+| logic.js | HTTP 200 |
+| styles.css | HTTP 200 |
+| version.json | HTTP 200 |
+| health.json | HTTP 200 |
+| Application health | OK |
+| Nginx service | Active |
+| Prometheus Blackbox target | UP |
+| Prometheus Node Exporter target | UP |
+| Prometheus server target | UP |
+| Blackbox probe_success | 1 |
+| Blackbox HTTP status | 200 |
+| Grafana application alert | Normal |
+
+### 10.3 Deployment Log Evidence
+
+The Azure VM deployment log recorded:
+
+`2026-12-30T18:28:39Z manual-rollback from=/var/www/lightwatch/releases/b63d1c0ba8f9-github-52709037074-1 to=/var/www/lightwatch/releases/5aa068019028-first-deployment-20261229 status=SUCCESS`
+
+### 10.4 Outcome
+
+The controlled rollback completed successfully. The previous application version was restored, all tested application endpoints returned HTTP 200, and monitoring continued to report the application as healthy.
+
+Grafana showed the LightWatchApplicationDown alert in the Normal state after rollback verification.
+
+Both release directories were preserved, allowing the newer release to remain available for a future forward deployment or recovery exercise.
+
