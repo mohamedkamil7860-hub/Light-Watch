@@ -26,3 +26,5 @@ terraform/terraform.tfvars
 /terraform/*.tfplan
 /terraform/*.backup
 /terraform/terraform-state-backup-*.json
+/grafana.ini.backup
+/monitoring/grafana/grafana.ini
