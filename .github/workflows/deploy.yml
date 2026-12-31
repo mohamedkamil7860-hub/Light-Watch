@@ -29,10 +29,17 @@ jobs:
       RESOURCE_GROUP: RG-Birlasoft19
       VM_NAME: vm-lightwatch
       VM_MI_CLIENT_ID: ddedfac3-dc29-4f3a-a652-a8c9c7027368
+      RELEASE_COMMIT: 3b92c805ea9ec6ea04aa9584d3c3216d5001fd92
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Checkout original V2 release source
+        uses: actions/checkout@v7
+        with:
+          ref: 3b92c805ea9ec6ea04aa9584d3c3216d5001fd92
+          path: release-v2
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -40,33 +47,33 @@ jobs:
           node-version: '22'
 
       - name: Run application tests
-        run: node --test tests/logic.test.js
+        run: node --test release-v2/tests/logic.test.js
 
       - name: Validate JavaScript
         run: |
           set -euo pipefail
-          node --check site/logic.js
-          node --check site/app.js
+          node --check release-v2/site/logic.js
+          node --check release-v2/site/app.js
 
       - name: Validate application and deployment files
         run: |
           set -euo pipefail
 
           for file in \
-            site/index.html \
-            site/styles.css \
-            site/logic.js \
-            site/app.js \
-            site/health.json \
-            site/version.json \
+            release-v2/site/index.html \
+            release-v2/site/styles.css \
+            release-v2/site/logic.js \
+            release-v2/site/app.js \
+            release-v2/site/health.json \
+            release-v2/site/version.json \
             scripts/deploy.sh
           do
             test -s "$file"
             echo "Verified: $file"
           done
 
-          node -e "JSON.parse(require('fs').readFileSync('site/version.json'))"
-          node -e "JSON.parse(require('fs').readFileSync('site/health.json'))"
+          node -e "JSON.parse(require('fs').readFileSync('release-v2/site/version.json'))"
+          node -e "JSON.parse(require('fs').readFileSync('release-v2/site/health.json'))"
 
       - name: Read release version and stamp commit
         run: |
@@ -76,7 +83,7 @@ jobs:
           import re
           from pathlib import Path
 
-          path = Path("site/version.json")
+          path = Path("release-v2/site/version.json")
           data = json.loads(path.read_text())
 
           version = data.get("version", "")
@@ -84,14 +91,14 @@ jobs:
           if not re.fullmatch(r"\d+\.\d+\.\d+", version):
               raise SystemExit("Invalid release version")
 
-          data["commit"] = os.environ["GITHUB_SHA"]
+          data["commit"] = os.environ["RELEASE_COMMIT"]
           path.write_text(json.dumps(data, indent=2) + "\n")
 
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"EXPECTED_VERSION={version}\n")
 
           print("Release version:", version)
-          print("Commit:", os.environ["GITHUB_SHA"])
+          print("Commit:", os.environ["RELEASE_COMMIT"])
           PY
 
       - name: Run HTTP smoke tests
@@ -144,7 +151,7 @@ jobs:
 
           mkdir -p dist
 
-          SHORT_SHA="${GITHUB_SHA:0:12}"
+          SHORT_SHA="${RELEASE_COMMIT:0:12}"
           ZIP_PATH="dist/lightwatch-${GITHUB_RUN_NUMBER}-${SHORT_SHA}.zip"
 
           python3 - "$ZIP_PATH" <<'PY'
@@ -154,7 +161,7 @@ jobs:
           import zipfile
           from pathlib import Path
 
-          source = Path("site")
+          source = Path("release-v2/site")
           output = Path(sys.argv[1])
 
           with zipfile.ZipFile(
@@ -181,7 +188,7 @@ jobs:
               version = json.loads(archive.read("version.json"))
 
               assert version["version"] == os.environ["EXPECTED_VERSION"]
-              assert version["commit"] == os.environ["GITHUB_SHA"]
+              assert version["commit"] == os.environ["RELEASE_COMMIT"]
 
           print("Release ZIP validation passed.")
           PY
@@ -216,7 +223,7 @@ jobs:
           ZIP_PATH="${{ steps.package.outputs.zip_path }}"
           SHA_PATH="${ZIP_PATH}.sha256"
 
-          ZIP_BLOB="releases/${GITHUB_SHA:0:12}/$(basename "$ZIP_PATH")"
+          ZIP_BLOB="releases/${RELEASE_COMMIT:0:12}/$(basename "$ZIP_PATH")"
           SHA_BLOB="${ZIP_BLOB}.sha256"
 
           az storage blob upload \
@@ -283,7 +290,7 @@ jobs:
           CONTAINER_NAME="${CONTAINER_NAME}" \
           ZIP_BLOB_NAME="${ZIP_BLOB}" \
           SHA_BLOB_NAME="${SHA_BLOB}" \
-          EXPECTED_COMMIT="${GITHUB_SHA}" \
+          EXPECTED_COMMIT="${RELEASE_COMMIT}" \
           EXPECTED_VERSION="${EXPECTED_VERSION}" \
           MANAGED_IDENTITY_CLIENT_ID="${VM_MI_CLIENT_ID}" \
           BUILD_ID="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
