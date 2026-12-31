@@ -243,8 +243,8 @@ GitHub: https://github.com/mohamedkamil7860-hub/Light-Watch
 
 ---
 
-**Project:** LightWatch  
-**Platform:** Microsoft Azure  
-**Monitoring:** Prometheus and Grafana  
-**Automation:** GitHub Actions  
+**Project:** LightWatch
+**Platform:** Microsoft Azure
+**Monitoring:** Prometheus and Grafana
+**Automation:** GitHub Actions
 **Containerization:** Docker
