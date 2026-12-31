@@ -1,3 +1,7 @@
+data "azurerm_user_assigned_identity" "lightwatch_runtime" {
+  name                = "LightWatch-MK08"
+  resource_group_name = var.resource_group_name
+}
 data "azurerm_resource_group" "existing" {
   name = var.resource_group_name
 }
@@ -30,6 +34,17 @@ resource "azurerm_network_security_group" "lightwatch" {
     source_port_range          = "*"
     destination_port_range     = "22"
     source_address_prefix      = var.allowed_ssh_ip
+    destination_address_prefix = "*"
+  }
+  security_rule {
+    name                       = "Allow-HTTP-80"
+    priority                   = 300
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "80"
+    source_address_prefix      = "163.116.214.114"
     destination_address_prefix = "*"
   }
 }
@@ -94,7 +109,10 @@ resource "azurerm_linux_virtual_machine" "lightwatch" {
   }
 
   identity {
-    type = "SystemAssigned"
+    type = "UserAssigned"
+    identity_ids = [
+      data.azurerm_user_assigned_identity.lightwatch_runtime.id
+    ]
   }
 
   tags = {
