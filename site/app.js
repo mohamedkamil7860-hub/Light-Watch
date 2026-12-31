@@ -3,19 +3,12 @@
 const L = window.LightWatch;
 const $ = id => document.getElementById(id);
 const key = 'lightwatch-faults-v1';
-const tokenKey = 'lightwatch-session';
 
 let records = [];
-let token = sessionStorage.getItem(tokenKey);
 
 function message(text, error = false) {
   $('message').textContent = text;
   $('message').classList.toggle('error', error);
-}
-
-function authMessage(text, error = false) {
-  $('login-message').textContent = text;
-  $('login-message').classList.toggle('error', error);
 }
 
 async function api(path, options = {}) {
@@ -23,34 +16,19 @@ async function api(path, options = {}) {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: 'Bearer ' + token } : {}),
       ...(options.headers || {})
     }
   });
 
   const data = await response.json().catch(() => ({}));
 
-  if (response.status === 401) {
-    logout('Session expired. Please sign in again.');
-    throw Error(data.error || 'Session expired.');
-  }
 
   if (!response.ok) throw Error(data.error || 'API request failed.');
   return data;
 }
 
 function showDashboard() {
-  $('login-panel').hidden = true;
   $('dashboard').hidden = false;
-}
-
-function logout(reason = 'Signed out.') {
-  token = null;
-  sessionStorage.removeItem(tokenKey);
-  records = [];
-  $('dashboard').hidden = true;
-  $('login-panel').hidden = false;
-  authMessage(reason);
 }
 
 function option(el, value) {
@@ -158,30 +136,6 @@ async function loadReports() {
   showDashboard();
 }
 
-$('login-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const password = $('operator-password').value;
-
-  try {
-    const response = await fetch('/api/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password })
-    });
-    const data = await response.json();
-    if (!response.ok) throw Error(data.error || 'Sign-in failed.');
-
-    token = data.token;
-    sessionStorage.setItem(tokenKey, token);
-    $('operator-password').value = '';
-    await loadReports();
-    authMessage('');
-  } catch (err) {
-    authMessage(err.message, true);
-  }
-});
-
-$('logout-button').addEventListener('click', () => logout());
 
 $('fault-form').addEventListener('submit', async e => {
   e.preventDefault();
@@ -266,8 +220,4 @@ fetch('version.json', { cache: 'no-store' })
   })
   .catch(() => $('version').textContent = 'Version unavailable');
 
-if (token) {
-  loadReports().catch(err => {
-    if (token) logout(err.message);
-  });
-}
+loadReports().catch(err => message(err.message, true));

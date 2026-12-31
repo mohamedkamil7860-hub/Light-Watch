@@ -48,9 +48,9 @@ class LightWatchAPITests(unittest.TestCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
 
-    def test_authentication_required(self):
-        response = self.client.get("/api/reports")
-        self.assertEqual(response.status_code, 401)
+    def test_reports_are_public(self):
+        response = self.client.get('/api/reports')
+        self.assertEqual(response.status_code, 200)
 
     def test_create_and_retrieve_report(self):
         response = self.client.post(
@@ -163,10 +163,6 @@ class LightWatchAPITests(unittest.TestCase):
         ).get_json()["reports"]
         self.assertEqual(records, [])
 
-    def test_import_requires_authentication(self):
-        response = self.client.post("/api/reports/import", json=[])
-        self.assertEqual(response.status_code, 401)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_import_is_public(self):
+        response = self.client.post('/api/reports/import', json=[])
+        self.assertEqual(response.status_code, 201)
