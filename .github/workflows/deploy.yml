@@ -161,9 +161,19 @@ jobs:
               output, "w",
               compression=zipfile.ZIP_DEFLATED
           ) as archive:
-              for file in sorted(source.rglob("*")):
-                  if file.is_file():
-                      archive.write(file, file.relative_to(source))
+              release_files = (
+                  "index.html",
+                  "styles.css",
+                  "logic.js",
+                  "app.js",
+                  "health.json",
+                  "version.json",
+              )
+              for name in release_files:
+                  file = source / name
+                  if not file.is_file():
+                      raise SystemExit(f"Missing release file: {name}")
+                  archive.write(file, name)
 
           with zipfile.ZipFile(output) as archive:
               assert archive.testzip() is None

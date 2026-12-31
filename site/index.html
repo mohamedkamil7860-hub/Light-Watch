@@ -23,6 +23,32 @@
 </header>
 
 <main class="shell">
+  <section id="login-panel" class="card auth-panel">
+    <h2>Shared LightWatch access</h2>
+    <p class="muted">Sign in to access reports shared across your devices.</p>
+    <form id="login-form">
+      <label for="operator-password">Operator password</label>
+      <input id="operator-password" type="password"
+             autocomplete="current-password" required>
+      <button class="primary" type="submit">Sign in</button>
+      <p id="login-message" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <div id="dashboard" hidden>
+  <div class="section-head">
+    <p class="muted">Shared LightWatch workspace</p>
+    <button id="logout-button" type="button">Sign out</button>
+  </div>
+
+  <section class="card">
+    <h2>Local report migration</h2>
+    <p class="muted">Export reports from an older browser, then import the JSON file here. Existing local data is never deleted.</p>
+    <button id="export-local" type="button">Export local reports</button>
+    <label for="import-local">Import report JSON</label>
+    <input id="import-local" type="file" accept=".json,application/json">
+  </section>
+
   <section class="intro">
     <div>
       <h1>Streetlight fault register</h1>
@@ -75,8 +101,8 @@
       </form>
 
       <p class="note">
-        Training data only. Reports are stored in this browser,
-        not transmitted to a municipal service.
+        Training data only. Authenticated reports are stored in the
+        shared LightWatch database, not transmitted to a municipal service.
       </p>
     </section>
 
@@ -117,6 +143,7 @@
   </div>
 
   <footer>LightWatch — Synthetic training data</footer>
+  </div>
 </main>
 </body>
 </html>

@@ -34,7 +34,7 @@ APP_ROOT="/var/www/lightwatch"
 RELEASES_ROOT="$APP_ROOT/releases"
 CURRENT_LINK="$APP_ROOT/current"
 PREVIOUS_LINK="$APP_ROOT/previous"
-BASE_URL="${BASE_URL:-http://127.0.0.1}"
+BASE_URL="${BASE_URL:-https://127.0.0.1}"
 LOG_FILE="/var/log/lightwatch-deployments.log"
 
 for command in az curl python3 unzip sha256sum systemctl nginx; do
@@ -245,14 +245,14 @@ mv -Tf "$NEXT_LINK" "$CURRENT_LINK"
 SWITCHED=1
 
 # Verify HTTP responses and deployed application metadata.
-curl -fsS "$BASE_URL/health.json" \
+curl -kfsS "$BASE_URL/health.json" \
     -o "$WORK_DIR/live-health.json"
 
-curl -fsS "$BASE_URL/version.json" \
+curl -kfsS "$BASE_URL/version.json" \
     -o "$WORK_DIR/live-version.json"
 
 for asset in index.html app.js logic.js styles.css; do
-    curl -fsS -o /dev/null "$BASE_URL/$asset"
+    curl -kfsS -o /dev/null "$BASE_URL/$asset"
 done
 
 python3 - \

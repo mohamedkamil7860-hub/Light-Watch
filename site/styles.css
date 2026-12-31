@@ -390,3 +390,33 @@ footer {
     flex-direction: column;
   }
 }
+
+/* Shared API authentication */
+.auth-panel {
+  max-width: 460px;
+  margin: 48px auto;
+}
+
+.auth-panel h2 {
+  margin-bottom: 8px;
+}
+
+.auth-panel button {
+  margin-top: 4px;
+}
+
+#login-message {
+  min-height: 1.5em;
+  margin: 10px 0 0;
+  color: #1c694f;
+  font-size: 14px;
+}
+
+#login-message.error {
+  color: #a92d27;
+}
+
+#dashboard[hidden],
+#login-panel[hidden] {
+  display: none;
+}

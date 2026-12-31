@@ -28,3 +28,14 @@ terraform/terraform.tfvars
 /terraform/terraform-state-backup-*.json
 /grafana.ini.backup
 /monitoring/grafana/grafana.ini
+
+# LightWatch backend
+backend/.venv/
+backend/__pycache__/
+backend/*.pyc
+backend/*.db
+backend/*.db-shm
+backend/*.db-wal
+
+# Python cache files
+**/__pycache__/
