@@ -235,7 +235,21 @@ Verified project milestones:
 - Successful Grafana test notification capture in Mailpit.
 - Grafana Compose configuration committed to GitHub.
 
-Remaining work includes safely applying and verifying persistent Grafana container configuration, completing final deployment documentation, and performing end-to-end verification.
+The Grafana SMTP persistence migration is complete and verified.
+
+Completed migration verification:
+- Grafana 13.4.0 running successfully on port 3001.
+- SMTP configuration persisted through Docker Compose environment variables.
+- Existing Grafana data volume preserved: shop-app_grafana_data.
+- All 11 dashboard panels retained after container recreation and restart.
+- LightWatchApplicationDown alert rule remains active.
+- LightWatch-Email-Alerts contact point remains linked to the alert rule.
+- Grafana test notification successfully received by Mailpit.
+- Grafana health and database verified after container restart.
+- Offline Grafana data backup created and integrity checked.
+- Docker restart policy verified as unless-stopped.
+
+The local Mailpit test confirms SMTP notification delivery to the test mailbox, not external Gmail delivery.
 
 ## 12. Repository
 
