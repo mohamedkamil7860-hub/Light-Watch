@@ -7,14 +7,10 @@ services:
     ports:
       - "3001:3000"
 
+    env_file:
+      - .grafana-smtp.env
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SMTP_ENABLED: "true"
-      GF_SMTP_HOST: sre-mail:1025
-      GF_SMTP_FROM_ADDRESS: lightwatch-alerts@example.com
-      GF_SMTP_FROM_NAME: LightWatch Alerts
-      GF_SMTP_SKIP_VERIFY: "false"
-      GF_SMTP_STARTTLS_POLICY: NoStartTLS
 
     volumes:
       - shop-app_grafana_data:/var/lib/grafana

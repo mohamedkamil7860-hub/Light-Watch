@@ -39,3 +39,4 @@ backend/*.db-wal
 
 # Python cache files
 **/__pycache__/
+/docker/.grafana-smtp.env
